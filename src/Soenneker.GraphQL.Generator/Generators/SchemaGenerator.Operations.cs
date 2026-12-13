@@ -64,7 +64,7 @@ internal sealed partial class SchemaGenerator
             sb.Append("    /// Builds and executes requests for the '");
             sb.Append(layout.FieldName);
             sb.Append("' ");
-            sb.Append(layout.OperationKind.ToLowerInvariant());
+            sb.Append(layout.OperationKind == "Query" ? "query" : "mutation");
             sb.Append(".</summary>");
             sb.AppendLine();
             sb.Append("    public ");
@@ -87,7 +87,7 @@ internal sealed partial class SchemaGenerator
             sb.Append("    /// Builds and executes requests for the '");
             sb.Append(layout.FieldName);
             sb.Append("' ");
-            sb.Append(layout.OperationKind.ToLowerInvariant());
+            sb.Append(layout.OperationKind == "Query" ? "query" : "mutation");
             sb.Append(".</summary>");
             sb.AppendLine();
             sb.Append("    public ");
@@ -133,7 +133,7 @@ internal sealed partial class SchemaGenerator
                 string wrapperTypeName = CSharpNaming.ToOperationDataTypeName(fieldName, classPrefix);
                 files.Add(GenerateOperationResponseWrapper(field, wrapperTypeName, pathSegment));
 
-                string requestBuilderName = CSharpNaming.ToOperationRequestBuilderName(fieldName, classPrefix);
+                string requestBuilderName = layout?.RequestBuilderName ?? CSharpNaming.ToOperationRequestBuilderName(fieldName, classPrefix);
 
                 var args = field.Arguments?.Items ?? [];
                 if (args.Count > 0)
@@ -210,7 +210,7 @@ internal sealed partial class SchemaGenerator
         string nullableResultType = resultClrType.EndsWith('?') ? resultClrType : resultClrType + "?";
         string wrapperPropertyName = CSharpNaming.ToClrPropertyName(fieldName, wrapperTypeName);
         var args = field.Arguments?.Items ?? [];
-        string selectionSet = BuildSelectionSet(field.Type, _config.MaxSelectionDepth);
+        string selectionSet = BuildSelectionSet(field.Type);
         string variableDefinitions = BuildOperationVariableDefinitions(args);
         string fieldArguments = BuildFieldArgumentList(args);
         string gqlOperationType = operationKind.Equals("Mutation", StringComparison.Ordinal) ? "mutation" : "query";
@@ -464,7 +464,7 @@ internal sealed partial class SchemaGenerator
                 sb.Append("    /// Builds and executes requests for the '");
                 sb.Append(operation.FieldName);
                 sb.Append("' ");
-                sb.Append(operation.OperationKind.ToLowerInvariant());
+                sb.Append(operation.OperationKind == "Query" ? "query" : "mutation");
                 sb.Append(".</summary>");
                 sb.AppendLine();
                 sb.Append("    public ");
@@ -534,24 +534,13 @@ internal sealed partial class SchemaGenerator
         if (rootType?.Fields?.Items is not { Count: > 0 })
             return [];
 
-        var operations = rootType.Fields.Items
-            .Select(field =>
-            {
-                string fieldName = NameOf(field.Name);
-                string clrName = CSharpNaming.ToClrTypeName(fieldName);
-
-                return new OperationDescriptor(
-                    fieldName,
-                    clrName,
-                    CSharpNaming.SplitPascalCaseTokens(clrName),
-                    CSharpNaming.ToOperationRequestBuilderName(fieldName, operationKind));
-            })
-            .ToList();
-
         var root = new OperationTokenNode(string.Empty);
-
-        foreach (OperationDescriptor operation in operations)
+        foreach (GraphQLFieldDefinition field in rootType.Fields.Items)
         {
+            string fieldName = NameOf(field.Name);
+            string clrName = CSharpNaming.ToClrTypeName(fieldName);
+            var operation = new OperationDescriptor(fieldName, clrName, CSharpNaming.SplitPascalCaseTokens(clrName),
+                operationKind == "Query" ? "Get" + clrName + "RequestBuilder" : clrName + "RequestBuilder");
             OperationTokenNode current = root;
 
             foreach (string token in operation.Tokens)
@@ -564,7 +553,7 @@ internal sealed partial class SchemaGenerator
 
         root.ComputeDescendantOperationCount();
 
-        var layouts = new List<OperationLayout>(operations.Count);
+        var layouts = new List<OperationLayout>(rootType.Fields.Items.Count);
         BuildOperationLayouts(root, 0, [], operationKind, layouts);
         return layouts
             .OrderBy(static layout => layout.FieldName, StringComparer.Ordinal)
@@ -605,24 +594,20 @@ internal sealed partial class SchemaGenerator
             BuildOperationLayouts(target.Node, scopeTokenCount + target.TokenLength, childGroupSegments, operationKind, layouts);
         }
 
-        foreach (OperationDescriptor operation in CollectDirectOperations(scopeNode, groupedChildren.Keys))
+        string? groupPath = groupSegments.Count > 0 ? string.Join("/", groupSegments) : null;
+        foreach (OperationDescriptor operation in CollectDirectOperations(scopeNode, groupedChildren))
         {
-            string actionName = string.Concat(operation.Tokens.Skip(scopeTokenCount));
-            string pathSegment = groupSegments.Count > 0 ? $"{string.Join("/", groupSegments)}/{actionName}" : operation.ClrName;
+            string actionName = operation.Tokens.Count == scopeTokenCount + 1
+                ? operation.Tokens[scopeTokenCount]
+                : string.Concat(operation.Tokens.Skip(scopeTokenCount));
+            string pathSegment = groupPath != null ? string.Concat(groupPath, "/", actionName) : operation.ClrName;
             layouts.Add(new OperationLayout(operationKind, operation.FieldName, operation.RequestBuilderName, pathSegment, groupSegments, actionName));
         }
     }
 
-    private static IReadOnlyList<OperationDescriptor> CollectDirectOperations(OperationTokenNode scopeNode, IEnumerable<string> groupedChildNames)
+    private static List<OperationDescriptor> CollectDirectOperations(OperationTokenNode node, Dictionary<string, CompressedGroupTarget> groupedChildren)
     {
         var operations = new List<OperationDescriptor>();
-        var groupedChildren = new HashSet<string>(groupedChildNames, StringComparer.Ordinal);
-        CollectDirectOperations(scopeNode, groupedChildren, operations);
-        return operations;
-    }
-
-    private static void CollectDirectOperations(OperationTokenNode node, IReadOnlySet<string> groupedChildNames, ICollection<OperationDescriptor> operations)
-    {
         foreach (OperationDescriptor operation in node.TerminalOperations)
         {
             operations.Add(operation);
@@ -630,11 +615,12 @@ internal sealed partial class SchemaGenerator
 
         foreach ((string childName, OperationTokenNode childNode) in node.Children)
         {
-            if (groupedChildNames.Contains(childName))
+            if (groupedChildren.ContainsKey(childName))
                 continue;
 
             CollectAllOperations(childNode, operations);
         }
+        return operations;
     }
 
     private static void CollectAllOperations(OperationTokenNode node, ICollection<OperationDescriptor> operations)
@@ -726,15 +712,25 @@ internal sealed partial class SchemaGenerator
         return CSharpNaming.ToClrTypeName(configuredName);
     }
 
-    private string BuildSelectionSet(GraphQLType fieldType, int maxDepth)
+    // Only top-level selections are independent of the ancestor cycle guard.
+    private readonly Dictionary<string, string> _rootSelections = new(StringComparer.Ordinal);
+
+    private string BuildSelectionSet(GraphQLType fieldType)
     {
         string namedType = GetNamedType(fieldType);
         if (IsScalarOrEnum(namedType)) return string.Empty;
+        if (_rootSelections.TryGetValue(namedType, out string? selection))
+            return selection;
+
         if (_objectTypes.TryGetValue(namedType, out GraphQLObjectTypeDefinition? obj))
-            return BuildSelectionSetForObject(obj, maxDepth, new HashSet<string>(StringComparer.Ordinal));
-        if (_interfaceTypes.TryGetValue(namedType, out GraphQLInterfaceTypeDefinition? iface))
-            return BuildSelectionSetForInterface(iface, maxDepth, new HashSet<string>(StringComparer.Ordinal));
-        return string.Empty;
+            selection = BuildSelectionSetForObject(obj, _config.MaxSelectionDepth, new HashSet<string>(StringComparer.Ordinal));
+        else if (_interfaceTypes.TryGetValue(namedType, out GraphQLInterfaceTypeDefinition? iface))
+            selection = BuildSelectionSetForInterface(iface, _config.MaxSelectionDepth, new HashSet<string>(StringComparer.Ordinal));
+        else
+            return string.Empty;
+
+        _rootSelections.Add(namedType, selection);
+        return selection;
     }
 
     private string BuildSelectionSetForObject(GraphQLObjectTypeDefinition obj, int remainingDepth, HashSet<string> visited)
@@ -762,7 +758,7 @@ internal sealed partial class SchemaGenerator
                     }
                     if (IsScalarOrEnum(namedType)) { fields.Add(fieldName); continue; }
                     if (remainingDepth == 0) continue;
-                    if (TryBuildConnectionSelection(fieldName, field.Type, remainingDepth, visited, out string? connectionSelection))
+                    if (TryBuildConnectionSelection(namedType, remainingDepth, visited, out string? connectionSelection))
                     {
                         fields.Add($"{fieldName} {connectionSelection}");
                         continue;
@@ -813,49 +809,45 @@ internal sealed partial class SchemaGenerator
         finally { visited.Remove(interfaceName); }
     }
 
-    private bool TryBuildConnectionSelection(string fieldName, GraphQLType fieldType, int remainingDepth, HashSet<string> visited, out string? selection)
+    private bool TryBuildConnectionSelection(string namedType, int remainingDepth, HashSet<string> visited, out string? selection)
     {
         selection = null;
-        string namedType = GetNamedType(fieldType);
         if (!_objectTypes.TryGetValue(namedType, out GraphQLObjectTypeDefinition? obj)) return false;
-        bool hasNodes = HasField(obj, "nodes");
-        bool hasEdges = HasField(obj, "edges");
-        bool hasPageInfo = HasField(obj, "pageInfo");
-        if (!hasNodes && !hasEdges && !hasPageInfo) return false;
-        var parts = new List<string>();
-        if (hasNodes)
+        if (obj.Fields?.Items is not { Count: > 0 } fields) return false;
+        GraphQLFieldDefinition? nodes = null, edges = null;
+        bool hasPageInfo = false;
+        foreach (GraphQLFieldDefinition field in fields)
         {
-            GraphQLFieldDefinition? nodesField = GetField(obj, "nodes");
-            if (nodesField is not null)
+            switch (field.Name.Value.Span)
             {
-                string nodeNamedType = GetNamedType(nodesField.Type);
-                if (_objectTypes.TryGetValue(nodeNamedType, out GraphQLObjectTypeDefinition? nodeType))
-                {
-                    string nested = BuildSelectionSetForObject(nodeType, remainingDepth - 1, visited);
-                    parts.Add(string.IsNullOrWhiteSpace(nested) ? "nodes { id }" : $"nodes {nested}");
-                }
-                else parts.Add("nodes");
+                case "nodes": nodes ??= field; break;
+                case "edges": edges ??= field; break;
+                case "pageInfo": hasPageInfo = true; break;
             }
         }
-        else if (hasEdges)
+        if (nodes is null && edges is null && !hasPageInfo) return false;
+        var parts = new List<string>(2);
+        if (nodes is not null)
         {
-            GraphQLFieldDefinition? edgesField = GetField(obj, "edges");
-            if (edgesField is not null)
+            if (_objectTypes.TryGetValue(GetNamedType(nodes.Type), out GraphQLObjectTypeDefinition? nodeType))
             {
-                string edgeTypeName = GetNamedType(edgesField.Type);
-                if (_objectTypes.TryGetValue(edgeTypeName, out GraphQLObjectTypeDefinition? edgeType))
+                string nested = BuildSelectionSetForObject(nodeType, remainingDepth - 1, visited);
+                parts.Add(string.IsNullOrWhiteSpace(nested) ? "nodes { id }" : $"nodes {nested}");
+            }
+            else parts.Add("nodes");
+        }
+        else if (edges is not null && _objectTypes.TryGetValue(GetNamedType(edges.Type), out GraphQLObjectTypeDefinition? edgeType)
+                 && edgeType.Fields?.Items is { } edgeFields)
+        {
+            foreach (GraphQLFieldDefinition field in edgeFields)
+            {
+                if (!field.Name.Value.Span.SequenceEqual("node")) continue;
+                if (_objectTypes.TryGetValue(GetNamedType(field.Type), out GraphQLObjectTypeDefinition? nodeType))
                 {
-                    GraphQLFieldDefinition? nodeField = GetField(edgeType, "node");
-                    if (nodeField is not null)
-                    {
-                        string nodeNamedType = GetNamedType(nodeField.Type);
-                        if (_objectTypes.TryGetValue(nodeNamedType, out GraphQLObjectTypeDefinition? nodeType))
-                        {
-                            string nested = BuildSelectionSetForObject(nodeType, remainingDepth - 1, visited);
-                            parts.Add(string.IsNullOrWhiteSpace(nested) ? "edges { cursor node { id } }" : $"edges {{ cursor node {nested} }}");
-                        }
-                    }
+                    string nested = BuildSelectionSetForObject(nodeType, remainingDepth - 1, visited);
+                    parts.Add(string.IsNullOrWhiteSpace(nested) ? "edges { cursor node { id } }" : $"edges {{ cursor node {nested} }}");
                 }
+                break;
             }
         }
         if (hasPageInfo) parts.Add("pageInfo { hasNextPage hasPreviousPage startCursor endCursor }");
@@ -878,12 +870,6 @@ internal sealed partial class SchemaGenerator
 
     private static bool IsUsefulSpecialField(string fieldName) =>
         fieldName is "userErrors" or "errors" or "pageInfo" or "nodes" or "edges" or "node";
-
-    private bool HasField(GraphQLObjectTypeDefinition obj, string fieldName) =>
-        obj.Fields?.Items?.Any(f => string.Equals(NameOf(f.Name), fieldName, StringComparison.Ordinal)) == true;
-
-    private GraphQLFieldDefinition? GetField(GraphQLObjectTypeDefinition obj, string fieldName) =>
-        obj.Fields?.Items?.FirstOrDefault(f => string.Equals(NameOf(f.Name), fieldName, StringComparison.Ordinal));
 
     private static string BuildMethodParameterList(List<GraphQLInputValueDefinition> args)
     {

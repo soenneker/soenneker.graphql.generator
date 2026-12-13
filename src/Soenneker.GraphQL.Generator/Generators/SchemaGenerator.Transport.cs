@@ -138,13 +138,36 @@ internal sealed partial class SchemaGenerator
         AppendHeader(ref sb, usings);
         sb.AppendLine("public sealed class GraphQlHttpClient : IGraphQlClient");
         sb.AppendLine("{");
+        if (_config.EmitJsonSerializerContext)
+            sb.AppendLine("    private static readonly JsonSerializerOptions _defaults = CreateDefaults();");
         sb.AppendLine("    private readonly HttpClient _httpClient;");
         sb.AppendLine("    private readonly JsonSerializerOptions _serializerOptions;");
         sb.AppendLine();
+        if (_config.EmitJsonSerializerContext)
+        {
+            sb.AppendLine("    private static JsonSerializerOptions CreateDefaults()");
+            sb.AppendLine("    {");
+            sb.AppendLine($"        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web) {{ TypeInfoResolver = {_config.JsonSerializerContextName}.Default }};");
+            sb.AppendLine("        options.MakeReadOnly();");
+            sb.AppendLine("        return options;");
+            sb.AppendLine("    }");
+            sb.AppendLine();
+        }
         sb.AppendLine("    public GraphQlHttpClient(HttpClient httpClient, JsonSerializerOptions? serializerOptions = null)");
         sb.AppendLine("    {");
         sb.AppendLine("        _httpClient = httpClient;");
-        sb.AppendLine("        _serializerOptions = serializerOptions is null ? new JsonSerializerOptions(JsonSerializerDefaults.Web) : new JsonSerializerOptions(serializerOptions);");
+        if (_config.EmitJsonSerializerContext)
+        {
+            sb.AppendLine("        if (serializerOptions is null)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            _serializerOptions = _defaults;");
+            sb.AppendLine("            return;");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+        }
+        else
+            sb.AppendLine("        if (serializerOptions is null) throw new ArgumentException(\"A JSON metadata resolver is required when context generation is disabled.\", nameof(serializerOptions));");
+        sb.AppendLine("        _serializerOptions = new JsonSerializerOptions(serializerOptions);");
         if (_config.EmitJsonSerializerContext)
             sb.AppendLine($"        _serializerOptions.TypeInfoResolver ??= {_config.JsonSerializerContextName}.Default;");
         else

@@ -15,8 +15,26 @@ public sealed class GraphQlGeneratorTests : HostedUnitTest
     }
 
     [Test]
-    public void Default()
+    public async ValueTask Repeated_result_types_keep_connection_fields_and_respect_cycles(CancellationToken cancellationToken)
     {
+        const string schema = "type Item { item_id: ID! related: Item children: ItemConnection } " +
+                              "type ItemConnection { nodes: [Child!]! } type Child { title: String } " +
+                              "type Query { first_item: Item second_item: [Item!]! }";
+        GenerationResult result = new GraphQlGenerator().Generate(schema, new GeneratorConfig
+        {
+            Namespace = "Generated",
+            OutputDirectory = "generated",
+            EmitJsonSerializerContext = false
+        });
+
+        foreach (string file in new[] { "GetFirstItemRequestBuilder.cs", "GetSecondItemRequestBuilder.cs" })
+        {
+            GeneratedFile builder = result.Files.Single(item => item.RelativePath.EndsWith(file));
+            await Assert.That(builder.Content).Contains("{ item_id children { nodes { title } } }");
+        }
+        GeneratedFile transport = result.Files.Single(file => file.RelativePath.EndsWith("GraphQlHttpClient.cs"));
+        await Assert.That(transport.Content).DoesNotContain("GraphQlJsonContext");
+        await Assert.That(transport.Content).Contains("A JSON metadata resolver is required");
     }
 
     [Test]
@@ -32,6 +50,8 @@ public sealed class GraphQlGeneratorTests : HostedUnitTest
         await Assert.That(context.Content).Contains("typeof(GraphQlRequest)");
         await Assert.That(context.Content).Contains("typeof(GetItemVariables)");
         GeneratedFile http = result.Files.Single(file => file.RelativePath.EndsWith("GraphQlHttpClient.cs"));
+        await Assert.That(http.Content).Contains("options.MakeReadOnly();");
+        await Assert.That(http.Content).Contains("new JsonSerializerOptions(serializerOptions)");
         await Assert.That(http.Content).Contains("JsonTypeInfo<GraphQlRequest>");
         await Assert.That(http.Content).Contains("JsonTypeInfo<GraphQlResponse<T>>");
     }

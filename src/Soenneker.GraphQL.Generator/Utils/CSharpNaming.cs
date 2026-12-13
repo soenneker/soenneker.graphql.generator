@@ -1,5 +1,4 @@
 using System.Text.RegularExpressions;
-using Soenneker.Utils.PooledStringBuilders;
 
 namespace Soenneker.GraphQL.Generator.Utils;
 
@@ -41,12 +40,7 @@ internal static class CSharpNaming
 
     public static string ToClrEnumMemberName(string name)
     {
-        string sanitized = SanitizeIdentifier(name);
-
-        if (sanitized.Length > 0 && char.IsDigit(sanitized[0]))
-            sanitized = "_" + sanitized;
-
-        return ToPascalCase(sanitized);
+        return ToClrTypeName(name);
     }
 
     public static string SanitizeIdentifier(string value)
@@ -54,35 +48,25 @@ internal static class CSharpNaming
         if (string.IsNullOrWhiteSpace(value))
             return "_";
 
-        var sb = new PooledStringBuilder(value.Length);
-
-        try
+        bool prefix = char.IsDigit(value[0]);
+        if (!prefix)
         {
-            foreach (char c in value)
-            {
-                if (char.IsLetterOrDigit(c) || c == '_')
-                    sb.Append(c);
-                else
-                    sb.Append('_');
-            }
-
-            string result = sb.ToString();
-
-            if (result.Length == 0)
-                return "_";
-
-            if (char.IsDigit(result[0]))
-                result = "_" + result;
-
-            if (_cSharpKeywords.Contains(result))
-                result = "@" + result;
-
-            return result;
+            int i = 0;
+            while (i < value.Length && (char.IsLetterOrDigit(value[i]) || value[i] == '_'))
+                i++;
+            if (i == value.Length)
+                return _cSharpKeywords.Contains(value) ? "@" + value : value;
         }
-        finally
+
+        // A sanitized identifier containing an underscore cannot be a C# keyword.
+        return string.Create(value.Length + (prefix ? 1 : 0), value, static (destination, input) =>
         {
-            sb.Dispose();
-        }
+            int index = 0;
+            if (destination.Length != input.Length)
+                destination[index++] = '_';
+            foreach (char c in input)
+                destination[index++] = char.IsLetterOrDigit(c) ? c : '_';
+        });
     }
 
     public static string ToPascalCase(string value)
@@ -90,35 +74,31 @@ internal static class CSharpNaming
         if (string.IsNullOrEmpty(value))
             return value;
 
-        bool hasAtPrefix = value[0] == '@';
-        ReadOnlySpan<char> core = hasAtPrefix ? value.AsSpan(1) : value.AsSpan();
-        var sb = new PooledStringBuilder(core.Length);
-        try
-        {
-            if (hasAtPrefix)
-                sb.Append('@');
+        int offset = value[0] == '@' ? 1 : 0;
+        ReadOnlySpan<char> core = value.AsSpan(offset);
+        int separators = core.Count('_');
+        if (separators == core.Length)
+            return offset == 0 ? "_" : "@_";
+        if (separators == 0 && char.ToUpperInvariant(core[0]) == core[0])
+            return value;
 
-            bool hasParts = false;
-            foreach (Range range in core.Split('_'))
+        return string.Create(value.Length - separators, value, static (destination, input) =>
+        {
+            int written = 0;
+            if (input[0] == '@')
+                destination[written++] = '@';
+
+            ReadOnlySpan<char> remaining = input.AsSpan(written);
+            foreach (Range range in remaining.Split('_'))
             {
-                ReadOnlySpan<char> part = core[range];
+                ReadOnlySpan<char> part = remaining[range];
                 if (part.IsEmpty)
                     continue;
-
-                hasParts = true;
-                sb.Append(char.ToUpperInvariant(part[0]));
-                sb.Append(part[1..]);
+                destination[written++] = char.ToUpperInvariant(part[0]);
+                part[1..].CopyTo(destination[written..]);
+                written += part.Length - 1;
             }
-
-            if (!hasParts)
-                sb.Append('_');
-
-            return sb.ToString();
-        }
-        finally
-        {
-            sb.Dispose();
-        }
+        });
     }
 
     public static bool IsReservedKeyword(string value) => _cSharpKeywords.Contains(value);
@@ -138,13 +118,16 @@ internal static class CSharpNaming
         if (string.IsNullOrEmpty(value))
             return value;
 
-        if (value[0] == '@')
-            value = value[1..];
+        int offset = value[0] == '@' ? 1 : 0;
+        if (offset == 0 && char.ToLowerInvariant(value[0]) == value[0])
+            return value;
 
-        if (value.Length == 1)
-            return char.ToLowerInvariant(value[0]).ToString();
-
-        return char.ToLowerInvariant(value[0]) + value[1..];
+        return string.Create(value.Length - offset, value, static (destination, input) =>
+        {
+            ReadOnlySpan<char> core = input.AsSpan(input.Length - destination.Length);
+            destination[0] = char.ToLowerInvariant(core[0]);
+            core[1..].CopyTo(destination[1..]);
+        });
     }
 
     public static string ToOperationMethodName(string fieldName, string operationKind)
@@ -212,11 +195,8 @@ internal static class CSharpNaming
     {
         var tokens = new List<string>();
 
-        foreach (Match match in _pascalCaseTokenRegex.Matches(value))
-        {
-            if (match.Success && match.Length > 0)
-                tokens.Add(match.Value);
-        }
+        foreach (ValueMatch match in _pascalCaseTokenRegex.EnumerateMatches(value))
+            tokens.Add(value.Substring(match.Index, match.Length));
 
         return tokens;
     }
