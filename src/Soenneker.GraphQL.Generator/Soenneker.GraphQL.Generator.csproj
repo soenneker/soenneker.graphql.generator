@@ -49,7 +49,7 @@
     <ItemGroup>
         <PackageReference Include="GraphQL-Parser" Version="9.5.1" />
         <PackageReference Include="Soenneker.Utils.Directory" Version="11.0.1013" />
-        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2392" />
+        <PackageReference Include="Soenneker.Utils.File" Version="11.0.2393" />
     </ItemGroup>
     <ItemGroup>
         <PackageReference Include="Soenneker.Extensions.ValueTask" Version="11.0.141" />
