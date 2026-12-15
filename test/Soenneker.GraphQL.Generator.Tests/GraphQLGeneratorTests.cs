@@ -38,6 +38,26 @@ public sealed class GraphQlGeneratorTests : HostedUnitTest
     }
 
     [Test]
+    public async ValueTask Json_context_disambiguates_schema_and_collection_metadata()
+    {
+        const string schema = """
+            interface BlockContent { id: ID! }
+            type ListBlockContent implements BlockContent { id: ID! }
+            type Object { content: [BlockContent!]! }
+            type Query { objects: [Object!]! }
+            """;
+        GenerationResult result = new GraphQlGenerator().Generate(schema, new GeneratorConfig
+        {
+            Namespace = "Generated",
+            OutputDirectory = "generated"
+        });
+
+        GeneratedFile context = result.Files.Single(file => file.RelativePath.EndsWith("GraphQlJsonContext.cs"));
+        await Assert.That(context.Content).Contains("typeof(ListBlockContent), TypeInfoPropertyName = \"SchemaListBlockContentMetadata\"");
+        await Assert.That(context.Content).Contains("typeof(global::System.Collections.Generic.List<Object>), TypeInfoPropertyName = \"SchemaObjectListMetadata\"");
+    }
+
+    [Test]
     public async ValueTask Json_context_includes_operation_variables_and_transport_envelope(CancellationToken cancellationToken)
     {
         var generator = new GraphQlGenerator();

@@ -69,11 +69,16 @@ internal sealed partial class SchemaGenerator
         sb.AppendLine("    WriteIndented = true)]");
         foreach (string type in allTypes.OrderBy(static x => x, StringComparer.Ordinal))
         {
+            // The error path contains List<object>, which has the same inferred name as List<Schema.Object>.
+            if (type == "Object")
+                sb.AppendLine("[JsonSerializable(typeof(global::System.Collections.Generic.List<Object>), TypeInfoPropertyName = \"SchemaObjectListMetadata\")]");
+
             sb.Append("[JsonSerializable(typeof(");
             sb.Append(type);
             sb.Append(")");
             // Schema types can otherwise collide with System.Object or inferred List<T> metadata names.
-            if (type == "Object" || (type.StartsWith("List", StringComparison.Ordinal) && allTypes.Contains(type[4..])))
+            if (type == "Object" || (type.StartsWith("List", StringComparison.Ordinal) &&
+                (allTypes.Contains(type[4..]) || _interfaceTypes.ContainsKey(type[4..]))))
             {
                 sb.Append(", TypeInfoPropertyName = \"Schema");
                 sb.Append(type);
