@@ -781,7 +781,7 @@ internal sealed partial class SchemaGenerator
                 }
             }
             if (fields.Count == 0) return "{ id }";
-            return "{ " + string.Join(" ", fields.Distinct(StringComparer.Ordinal)) + " }";
+            return FormatSelection(fields);
         }
         finally { visited.Remove(objectName); }
     }
@@ -804,7 +804,7 @@ internal sealed partial class SchemaGenerator
                 }
             }
             if (fields.Count == 0) return string.Empty;
-            return "{ " + string.Join(" ", fields.Distinct(StringComparer.Ordinal)) + " }";
+            return FormatSelection(fields);
         }
         finally { visited.Remove(interfaceName); }
     }
@@ -871,6 +871,25 @@ internal sealed partial class SchemaGenerator
     private static bool IsUsefulSpecialField(string fieldName) =>
         fieldName is "userErrors" or "errors" or "pageInfo" or "nodes" or "edges" or "node";
 
+    private static string FormatSelection(List<string> fields)
+    {
+        if (fields.Count == 1)
+            return "{ " + fields[0] + " }";
+
+        var seen = new HashSet<string>(fields.Count, StringComparer.Ordinal);
+        using var sb = new PooledStringBuilder();
+        sb.Append("{ ");
+        foreach (string field in fields)
+        {
+            if (!seen.Add(field))
+                continue;
+            sb.Append(field);
+            sb.Append(' ');
+        }
+        sb.Append('}');
+        return sb.ToString();
+    }
+
     private static string BuildMethodParameterList(List<GraphQLInputValueDefinition> args)
     {
         if (args.Count == 0) return string.Empty;
@@ -887,12 +906,31 @@ internal sealed partial class SchemaGenerator
     private static string BuildOperationVariableDefinitions(List<GraphQLInputValueDefinition> args)
     {
         if (args.Count == 0) return string.Empty;
-        return string.Join(", ", args.Select(a => $"${NameOf(a.Name)}: {ToGraphQlTypeString(a.Type)}"));
+        using var sb = new PooledStringBuilder();
+        foreach (GraphQLInputValueDefinition arg in args)
+        {
+            if (sb.Length != 0)
+                sb.Append(", ");
+            sb.Append('$');
+            sb.Append(arg.Name.Value.Span);
+            sb.Append(": ");
+            sb.Append(ToGraphQlTypeString(arg.Type));
+        }
+        return sb.ToString();
     }
 
     private static string BuildFieldArgumentList(List<GraphQLInputValueDefinition> args)
     {
         if (args.Count == 0) return string.Empty;
-        return string.Join(", ", args.Select(a => $"{NameOf(a.Name)}: ${NameOf(a.Name)}"));
+        using var sb = new PooledStringBuilder();
+        foreach (GraphQLInputValueDefinition arg in args)
+        {
+            if (sb.Length != 0)
+                sb.Append(", ");
+            sb.Append(arg.Name.Value.Span);
+            sb.Append(": $");
+            sb.Append(arg.Name.Value.Span);
+        }
+        return sb.ToString();
     }
 }

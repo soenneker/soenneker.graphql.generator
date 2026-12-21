@@ -15,6 +15,25 @@ public sealed class GraphQlGeneratorTests : HostedUnitTest
     }
 
     [Test]
+    public async ValueTask Descriptions_and_multiple_arguments_preserve_escaping_and_order()
+    {
+        const string schema = "type Item { \"\"\"A & B < C > D\nNext &amp;\"\"\" label: String } " +
+                              "type Query { item(id: ID!, limit: Int): Item }";
+        GenerationResult result = new GraphQlGenerator().Generate(schema, new GeneratorConfig
+        {
+            Namespace = "Generated",
+            OutputDirectory = "generated"
+        });
+
+        GeneratedFile model = result.Files.Single(file => file.RelativePath.EndsWith("/Item.cs"));
+        await Assert.That(model.Content).Contains("/// A &amp; B &lt; C &gt; D");
+        await Assert.That(model.Content).Contains("/// Next &amp;amp;");
+        GeneratedFile builder = result.Files.Single(file => file.RelativePath.EndsWith("GetItemRequestBuilder.cs"));
+        await Assert.That(builder.Content).Contains("$id: ID!, $limit: Int");
+        await Assert.That(builder.Content).Contains("id: $id, limit: $limit");
+    }
+
+    [Test]
     public async ValueTask Repeated_result_types_keep_connection_fields_and_respect_cycles(CancellationToken cancellationToken)
     {
         const string schema = "type Item { item_id: ID! related: Item children: ItemConnection } " +

@@ -16,7 +16,7 @@ internal sealed partial class SchemaGenerator
 
         if (_config.GlobalUsings?.Count > 0)
         {
-            mergedUsings = new HashSet<string>(_config.GlobalUsings.Where(static ns => !string.IsNullOrWhiteSpace(ns)), StringComparer.Ordinal);
+            mergedUsings = CreateUsingSet(_config.GlobalUsings);
         }
 
         if (fileUsings is not null)
@@ -32,7 +32,9 @@ internal sealed partial class SchemaGenerator
 
         if (mergedUsings is { Count: > 0 })
         {
-            foreach (string ns in mergedUsings.OrderBy(static ns => ns, StringComparer.Ordinal))
+            string[] sorted = [.. mergedUsings];
+            Array.Sort(sorted, StringComparer.Ordinal);
+            foreach (string ns in sorted)
             {
                 sb.Append("using ");
                 sb.Append(ns);
@@ -56,32 +58,49 @@ internal sealed partial class SchemaGenerator
         if (string.IsNullOrWhiteSpace(description))
             return;
 
-        string indent = new(' ', indentLevel * 4);
+        string indent = indentLevel switch
+        {
+            0 => string.Empty,
+            1 => "    ",
+            2 => "        ",
+            _ => new string(' ', indentLevel * 4)
+        };
         sb.Append(indent);
         sb.AppendLine("/// <summary>");
 
-        foreach (string line in description.Split('\n'))
+        ReadOnlySpan<char> text = description;
+        foreach (Range range in text.Split('\n'))
         {
             sb.Append(indent);
             sb.Append("/// ");
-            sb.AppendLine(EscapeXml(line.TrimEnd('\r')));
+            ReadOnlySpan<char> line = text[range].TrimEnd('\r');
+            int index;
+            while ((index = line.IndexOfAny('&', '<', '>')) >= 0)
+            {
+                sb.Append(line[..index]);
+                sb.Append(line[index] switch { '&' => "&amp;", '<' => "&lt;", _ => "&gt;" });
+                line = line[(index + 1)..];
+            }
+            sb.Append(line);
+            sb.AppendLine();
         }
 
         sb.Append(indent);
         sb.AppendLine("/// </summary>");
     }
 
-    private static string EscapeXml(string value)
-        => value
-            .Replace("&", "&amp;", StringComparison.Ordinal)
-            .Replace("<", "&lt;", StringComparison.Ordinal)
-            .Replace(">", "&gt;", StringComparison.Ordinal);
-
     private static HashSet<string> CreateUsingSet(IEnumerable<string>? namespaces = null)
     {
-        return namespaces is null
-            ? new HashSet<string>(StringComparer.Ordinal)
-            : new HashSet<string>(namespaces.Where(static ns => !string.IsNullOrWhiteSpace(ns)), StringComparer.Ordinal);
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (namespaces is not null)
+        {
+            foreach (string ns in namespaces)
+            {
+                if (!string.IsNullOrWhiteSpace(ns))
+                    set.Add(ns);
+            }
+        }
+        return set;
     }
 
     private static void AddUsingsForType(ISet<string> usings, string typeName)
