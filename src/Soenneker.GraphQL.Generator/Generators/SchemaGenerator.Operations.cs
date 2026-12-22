@@ -130,21 +130,21 @@ internal sealed partial class SchemaGenerator
                     pathSegment = CSharpNaming.ToClrTypeName(fieldName);
                 }
 
-                string wrapperTypeName = CSharpNaming.ToOperationDataTypeName(fieldName, classPrefix);
+                string methodName = CSharpNaming.ToOperationMethodName(fieldName, classPrefix);
+                string wrapperTypeName = methodName + "Data";
                 files.Add(GenerateOperationResponseWrapper(field, wrapperTypeName, pathSegment));
 
-                string requestBuilderName = layout?.RequestBuilderName ?? CSharpNaming.ToOperationRequestBuilderName(fieldName, classPrefix);
+                string requestBuilderName = layout?.RequestBuilderName ?? methodName + "RequestBuilder";
 
-                var args = field.Arguments?.Items ?? [];
-                if (args.Count > 0)
+                if (field.Arguments?.Items is { Count: > 0 })
                 {
-                    string requestTypeName = CSharpNaming.ToOperationRequestName(fieldName, classPrefix);
+                    string requestTypeName = methodName + "Variables";
                     files.Add(GenerateOperationRequestType(field, requestTypeName, pathSegment));
-                    files.Add(GenerateOperationRequestBuilder(field, classPrefix, wrapperTypeName, requestTypeName, requestBuilderName, pathSegment));
+                    files.Add(GenerateOperationRequestBuilder(field, classPrefix, methodName, wrapperTypeName, requestTypeName, requestBuilderName, pathSegment));
                 }
                 else
                 {
-                    files.Add(GenerateOperationRequestBuilder(field, classPrefix, wrapperTypeName, null, requestBuilderName, pathSegment));
+                    files.Add(GenerateOperationRequestBuilder(field, classPrefix, methodName, wrapperTypeName, null, requestBuilderName, pathSegment));
                 }
             }
         }
@@ -202,17 +202,16 @@ internal sealed partial class SchemaGenerator
         }
     }
 
-    private GeneratedFile GenerateOperationRequestBuilder(GraphQLFieldDefinition field, string operationKind, string wrapperTypeName, string? requestTypeName, string requestBuilderName, string pathSegment)
+    private GeneratedFile GenerateOperationRequestBuilder(GraphQLFieldDefinition field, string operationKind, string executeMethodName, string wrapperTypeName, string? requestTypeName, string requestBuilderName, string pathSegment)
     {
         string fieldName = NameOf(field.Name);
-        string executeMethodName = CSharpNaming.ToOperationMethodName(fieldName, operationKind);
         string resultClrType = MapOutputType(field.Type);
         string nullableResultType = resultClrType.EndsWith('?') ? resultClrType : resultClrType + "?";
         string wrapperPropertyName = CSharpNaming.ToClrPropertyName(fieldName, wrapperTypeName);
-        var args = field.Arguments?.Items ?? [];
+        var args = field.Arguments?.Items;
         string selectionSet = BuildSelectionSet(field.Type);
-        string variableDefinitions = BuildOperationVariableDefinitions(args);
-        string fieldArguments = BuildFieldArgumentList(args);
+        string variableDefinitions = args is null ? string.Empty : BuildOperationVariableDefinitions(args);
+        string fieldArguments = args is null ? string.Empty : BuildFieldArgumentList(args);
         string gqlOperationType = operationKind.Equals("Mutation", StringComparison.Ordinal) ? "mutation" : "query";
         var usings = CreateUsingSet(["System.Threading", "System.Threading.Tasks"]);
         AddUsingsForType(usings, nullableResultType);
